@@ -69,7 +69,7 @@ final class OperationStatefulStepMapping<
               final StringWriter stackTrace = new StringWriter();
               e.printStackTrace(new PrintWriter(stackTrace));
               operation.log(System.Logger.Level.ERROR, stackTrace.toString());
-              next.error(e.getMessage());
+              next.error(OperationControlFlow.describe(e));
               return;
             }
             next.next(output);

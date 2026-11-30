@@ -129,15 +129,24 @@ public class CromwellOutputProvisioner
   private OutputProvisioner.Result extractOutput(
       Child<RepeatCounter<ProvisionState>, ?> state, WorkflowOutputResponse result) {
     return Result.file(
-        result.getOutputs().get(storagePathField).asText(),
-        result.getOutputs().get(checksumField).asText(),
-        result.getOutputs().get(checksumTypeField).asText(),
-        Long.parseLong(result.getOutputs().get(fileSizeField).asText()),
+        outputField(result.getOutputs(), storagePathField),
+        outputField(result.getOutputs(), checksumField),
+        outputField(result.getOutputs(), checksumTypeField),
+        Long.parseLong(outputField(result.getOutputs(), fileSizeField)),
         EXTENSION_TO_META_TYPE.stream()
             .filter(p -> state.loadInner(ProvisionState.class).fileName().endsWith(p.first()))
             .findFirst()
             .map(Pair::second)
             .orElseThrow());
+  }
+
+  static String outputField(ObjectNode outputs, String field) {
+    final JsonNode value = outputs.get(field);
+    if (value == null) {
+      throw new IllegalStateException(
+          String.format("Cromwell output field \"%s\" is missing from workflow outputs", field));
+    }
+    return value.asText();
   }
 
   public String getChecksumField() {

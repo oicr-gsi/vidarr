@@ -1,6 +1,8 @@
 package ca.on.oicr.gsi.vidarr;
 
 import ca.on.oicr.gsi.vidarr.ActiveOperation.TransactionManager;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
@@ -64,6 +66,9 @@ final class OperationStatefulStepMapping<
             try {
               output = transformer.transform(nextState, input);
             } catch (Exception e) {
+              final StringWriter stackTrace = new StringWriter();
+              e.printStackTrace(new PrintWriter(stackTrace));
+              operation.log(System.Logger.Level.ERROR, stackTrace.toString());
               next.error(e.getMessage());
               return;
             }

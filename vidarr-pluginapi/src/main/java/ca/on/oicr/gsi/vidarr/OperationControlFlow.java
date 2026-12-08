@@ -31,8 +31,7 @@ public interface OperationControlFlow<State, Result> {
    */
   private static boolean causedByInterrupt(Throwable throwable) {
     var current = throwable;
-    // A cause chain is not guaranteed to terminate, and looping forever in the code that exists to
-    // stop a workflow run from hanging would be its own version of this bug, so bound the walk.
+    // A cause chain is not guaranteed to terminate, so bound the walk.
     for (var depth = 0; current != null && depth < MAXIMUM_CAUSE_DEPTH; depth++) {
       if (current instanceof InterruptedException
           || current instanceof ClosedByInterruptException) {
@@ -47,9 +46,9 @@ public interface OperationControlFlow<State, Result> {
   /**
    * Describe a failure that a step could reasonably expect to encounter
    *
-   * <p>Many failures, notably {@link NullPointerException}, carry no message. Reporting {@code
-   * getMessage()} directly means the operation records a null error and the reason for the failure
-   * is lost, so always describe throwables through this method.
+   * <p>Reporting {@code getMessage()} directly on failures like {@link NullPointerException}
+   * means the operation records a null error and the reason for the failure is lost, so
+   * always describe throwables through this method.
    *
    * @param throwable the failure to describe
    * @return a non-null description of the failure
@@ -83,8 +82,8 @@ public interface OperationControlFlow<State, Result> {
    *
    * <p>A {@link StackOverflowError} is a bug in the step that overflowed, and its stack has already
    * unwound by the time it is caught, so it is treated like any other bug. The remaining {@link
-   * VirtualMachineError}s say that the JVM cannot continue, which is not something a single
-   * workflow run should quietly absorb on the whole server's behalf.
+   * VirtualMachineError}s say that the JVM cannot continue, so these need to be handled by the
+   * executor.
    *
    * @param throwable the failure to inspect
    * @return true if the failure should be allowed to escape after it has been reported
@@ -95,11 +94,6 @@ public interface OperationControlFlow<State, Result> {
 
   /**
    * Strip the wrappers that {@link java.util.concurrent.CompletableFuture} puts around a failure
-   *
-   * <p>A future that a step chained onto another reports its failure as a {@link
-   * CompletionException} whose own message is the cause's {@code toString()}, so describing the
-   * wrapper buries the real problem in boilerplate, and a cause with no message leaves nothing but
-   * the wrapper's class name. The exception worth reporting is the one underneath.
    *
    * @param throwable the failure to unwrap
    * @return the innermost failure that is not a future's wrapper
@@ -139,12 +133,12 @@ public interface OperationControlFlow<State, Result> {
   /**
    * Run a block of work, reporting any exception that escapes it as an operation error
    *
-   * <p>Steps hand control to each other from HTTP completion callbacks and from tasks scheduled on
-   * Vidarr's executor, and nothing observes the outcome of either. An exception that escapes one of
-   * those is therefore invisible: the operation is never resolved, so the workflow run waits
-   * forever for a callback that will never come. Any step that resumes work on another thread must
-   * route that work through this method so that a bug becomes a failed operation with a stack trace
-   * instead of a workflow run that hangs.
+   * <p>Steps can hand control to each other from HTTP completion callbacks and from tasks scheduled
+   * on Vidarr's executor, and nothing observes the outcome of either. An exception that escapes one
+   * of those is not tracked, and the workflow run waits forever.
+   *
+   * <p>Any step that resumes work on another thread must route that work through this method so
+   * that a bug becomes a failed operation with a stack trace.
    *
    * @param task the work to perform
    */
@@ -161,14 +155,13 @@ public interface OperationControlFlow<State, Result> {
       try {
         error(describeUnhandled(e));
       } catch (Throwable failure) {
-        // There is nothing left to report the failure to, so make sure it is at least not silent.
+        // There is no operation left to report the failure to, so report it to the logs.
         failure.addSuppressed(e);
         failure.printStackTrace();
       }
       if (isFatal(e)) {
-        /* The operation has been failed, so no workflow run is left waiting on it, which is all
-         * this method promises. Recording a broken JVM as one workflow run's problem and carrying
-         * on would hide it, so let it escape to the executor as well. */
+        // The underlying error is caused by a broken JVM, which needs to be dealt with by the
+        // executor.
         throw (Error) e;
       }
     }
@@ -185,15 +178,11 @@ public interface OperationControlFlow<State, Result> {
    * Abort a running operation due to an error that reattempting cannot fix
    *
    * <p>{@link OperationStatefulStep#repeatUntilSuccess(java.time.Duration, int)} exists because
-   * many failures are transient, but some are not: a request refused because Vidarr is not
-   * authorised to make it will be refused identically however many times it is repeated, and
-   * retrying only delays the report by the whole retry budget. A step that can tell the difference
+   * many failures are transient, but some are not. A step that knows its failures are permanent
    * should report those failures here so that they fail the operation immediately.
    *
-   * <p>The default treats the failure as retryable, which is the right answer for a control flow
-   * that has no notion of retrying. An implementation only needs to override this if it either
-   * retries or sits between a step and something that does; forgetting to forward it costs nothing
-   * worse than the retries that would have happened anyway.
+   * <p>The default treats the failure as retryable. An implementation only needs to override this
+   * if it either retries or sits between a step and something that does retry.
    *
    * @param error the error message that should be reported
    */

@@ -13,11 +13,6 @@ import ca.on.oicr.gsi.vidarr.WorkflowEngine;
 import ca.on.oicr.gsi.vidarr.WorkflowEngine.Result;
 import ca.on.oicr.gsi.vidarr.api.ExternalId;
 import ca.on.oicr.gsi.vidarr.api.ProvenanceAnalysisRecord;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.JsonNodeFactory;
-import tools.jackson.databind.node.NullNode;
-import tools.jackson.databind.node.ObjectNode;
 import java.lang.System.Logger.Level;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -39,6 +34,11 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.ObjectNode;
 
 public abstract class BaseProcessor<
         W extends ActiveWorkflow<PO, TX>, PO extends ActiveOperation<TX>, TX>
@@ -125,24 +125,16 @@ public abstract class BaseProcessor<
     @Override
     public void error(String error) {
       if (finished) {
-        /* The operation has already been resolved, so this failure happened while wrapping it up:
-         * serializing the result, or starting the next phase. There is no operation left to fail,
-         * but the workflow run cannot continue either, so mark the operation as failed anyway.
-         * Both backing stores turn that into a failed workflow run, which is what stops the run
-         * from waiting forever for a phase that will never start.
+        /* This failure happened while wrapping up an operation: serializing the result, or
+         * starting the next phase. The operation has already been resolved, but the
+         * workflow run cannot continue. Mark the operation as failed so the workflow run can
+         * transition to failed.
          *
-         * The phase's handler is deliberately left out of it. It has already been told how this
-         * operation turned out, and both handlers that track anything share one countdown between
-         * succeeded() and failed(), so a second call would take this operation off the list of
-         * outstanding operations twice and resolve the phase before its siblings have finished.
-         * Failing the operation is enough to resolve the run on its own, so nothing is lost.
+         * The phase's handler is deliberately left out of it. Failing the operation is enough to
+         *  resolve the run on its own, so nothing is lost.
          *
-         * Report only once: each FAILED is a fresh phase transition to the store, and the database
-         * store answers one by releasing every consumable resource the target holds for this run
-         * and rewriting the run's engine phase. Releasing twice costs nothing to any resource in
-         * this repository, which all release by removing an ID, but ConsumableResource is a plugin
-         * interface, and an implementation that releases by decrementing a count would be
-         * corrupted by the extra call. */
+         * Report only once, as a ConsumableResource implementation that releases by decrementing
+         * a count would be corrupted by an extra call. */
         if (reportedAfterFinish) {
           return;
         }

@@ -4,11 +4,11 @@ import static ca.on.oicr.gsi.vidarr.OperationAction.MAPPER;
 
 import ca.on.oicr.gsi.vidarr.ActiveOperation.TransactionManager;
 import ca.on.oicr.gsi.vidarr.OperationStatefulStep.RepeatCounter;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
-import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 final class OperationStatefulStepRepeatUntilSuccess<
         State extends Record, OriginalState extends Record, Value>
@@ -85,9 +85,8 @@ final class OperationStatefulStepRepeatUntilSuccess<
 
           @Override
           public void permanentError(String error) {
-            /* The step has told us that repeating the work cannot change the outcome, so spending
-             * the rest of the retry budget on it would only delay the report. Pass it on as
-             * permanent so that an enclosing repeat does not start the same futile cycle. */
+            /* The step has told us that repeating the work cannot change the outcome, so pass it
+             * on as permanent and bypass the enclosing repeat. */
             next.permanentError(error);
           }
 

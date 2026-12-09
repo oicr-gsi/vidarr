@@ -4,11 +4,11 @@ import static ca.on.oicr.gsi.vidarr.OperationAction.MAPPER;
 
 import ca.on.oicr.gsi.vidarr.ActiveOperation.TransactionManager;
 import ca.on.oicr.gsi.vidarr.OperationStatefulStep.RepeatCounter;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
-import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 final class OperationStatefulStepRepeatUntilSuccess<
         State extends Record, OriginalState extends Record, Value>
@@ -66,7 +66,8 @@ final class OperationStatefulStepRepeatUntilSuccess<
               transactionManager.scheduleTask(
                   delay.get(TimeUnit.SECONDS.toChronoUnit()),
                   TimeUnit.SECONDS,
-                  () -> run(input, nextState, operation, transactionManager, next));
+                  () ->
+                      next.guard(() -> run(input, nextState, operation, transactionManager, next)));
             } else {
               next.error(error);
             }
@@ -80,6 +81,13 @@ final class OperationStatefulStepRepeatUntilSuccess<
             } else {
               next.cancel();
             }
+          }
+
+          @Override
+          public void permanentError(String error) {
+            /* The step has told us that repeating the work cannot change the outcome, so pass it
+             * on as permanent and bypass the enclosing repeat. */
+            next.permanentError(error);
           }
 
           @Override

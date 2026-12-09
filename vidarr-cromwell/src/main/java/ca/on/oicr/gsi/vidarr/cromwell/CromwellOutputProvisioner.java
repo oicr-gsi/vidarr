@@ -32,13 +32,13 @@ import ca.on.oicr.gsi.vidarr.OutputProvisionFormat;
 import ca.on.oicr.gsi.vidarr.OutputProvisioner;
 import ca.on.oicr.gsi.vidarr.OutputProvisionerProvider;
 import ca.on.oicr.gsi.vidarr.WorkingStatus;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.ObjectNode;
 import java.lang.System.Logger.Level;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Provision out a file to a user-specified directory for permanent storage using a Cromwell
@@ -144,7 +144,7 @@ public class CromwellOutputProvisioner
     final JsonNode value = outputs.get(field);
     if (value == null) {
       throw new IllegalStateException(
-          String.format("Cromwell output field \"%s\" is missing from workflow outputs", field));
+          String.format("Cromwell output field \"%s\" is missing from workflow outputs. Got: %s", field, outputs));
     }
     return value.asText();
   }

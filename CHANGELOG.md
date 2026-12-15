@@ -6,6 +6,13 @@ For unreleased changes, see [changes](changes).
 
 -----------------------------------------------------------------------------
 
+## [2.19.1] - 2026-12-15
+
+### Fixed
+
+* Cromwell provision-out errors now name the missing output field, and failed mapping steps log a stacktrace
+
+
 ## [2.19.0] - 2026-11-13
 
 ### Changed

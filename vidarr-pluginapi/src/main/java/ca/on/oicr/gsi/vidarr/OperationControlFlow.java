@@ -153,7 +153,7 @@ public interface OperationControlFlow<State, Result> {
         Thread.currentThread().interrupt();
       }
       try {
-        error(describeUnhandled(e));
+        permanentError(describeUnhandled(e));
       } catch (Throwable failure) {
         // There is no operation left to report the failure to, so report it to the logs.
         failure.addSuppressed(e);

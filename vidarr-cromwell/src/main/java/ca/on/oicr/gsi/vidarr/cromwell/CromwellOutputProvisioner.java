@@ -12,6 +12,7 @@ import static ca.on.oicr.gsi.vidarr.OperationStep.handleHttpResponseCode;
 import static ca.on.oicr.gsi.vidarr.OperationStep.http;
 import static ca.on.oicr.gsi.vidarr.OperationStep.log;
 import static ca.on.oicr.gsi.vidarr.OperationStep.monitorWhen;
+import static ca.on.oicr.gsi.vidarr.OperationStep.require;
 import static ca.on.oicr.gsi.vidarr.OperationStep.requirePresent;
 import static ca.on.oicr.gsi.vidarr.OperationStep.sleep;
 import static ca.on.oicr.gsi.vidarr.OperationStep.status;
@@ -36,6 +37,7 @@ import java.lang.System.Logger.Level;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -129,10 +131,10 @@ public class CromwellOutputProvisioner
   private OutputProvisioner.Result extractOutput(
       Child<RepeatCounter<ProvisionState>, ?> state, WorkflowOutputResponse result) {
     return Result.file(
-        outputField(result.getOutputs(), storagePathField),
-        outputField(result.getOutputs(), checksumField),
-        outputField(result.getOutputs(), checksumTypeField),
-        Long.parseLong(outputField(result.getOutputs(), fileSizeField)),
+        result.getOutputs().get(storagePathField).asString(),
+        result.getOutputs().get(checksumField).asString(),
+        result.getOutputs().get(checksumTypeField).asString(),
+        result.getOutputs().get(fileSizeField).asLong(),
         EXTENSION_TO_META_TYPE.stream()
             .filter(p -> state.loadInner(ProvisionState.class).fileName().endsWith(p.first()))
             .findFirst()
@@ -140,13 +142,22 @@ public class CromwellOutputProvisioner
             .orElseThrow());
   }
 
-  static String outputField(ObjectNode outputs, String field) {
-    final JsonNode value = outputs.get(field);
-    if (value == null) {
+  // Throw rather than returning false so that require() reports the missing fields ( it uses the
+  // exception's message as the error instead of its provided failure message)
+  private boolean checkAllOutputs(WorkflowOutputResponse result) {
+    if (result == null || result.getOutputs() == null) {
       throw new IllegalStateException(
-          String.format("Cromwell output field \"%s\" is missing from workflow outputs. Got: %s", field, outputs));
+              "Cromwell reports success but has not recorded any workflow outputs");
     }
-    return value.asText();
+    final String missing =
+            Stream.of(storagePathField, checksumField, checksumTypeField, fileSizeField)
+                    .filter(field -> !result.getOutputs().has(field))
+                    .collect(Collectors.joining(", "));
+    if (!missing.isEmpty()) {
+      throw new IllegalStateException(
+          "Cromwell reports success but has not recorded workflow output field(s): " + missing);
+    }
+    return true;
   }
 
   public String getChecksumField() {
@@ -271,8 +282,15 @@ public class CromwellOutputProvisioner
                                     monitorWhen(
                                         CROMWELL_FAILURES, OperationStep::isHttpNotOk, cromwellUrl))
                                 .then(handleHttpResponseCode())
-                                .then(repeatUntilSuccess(Duration.ofMinutes(5), 5))
-                                .then(getJson())))))
+                                .then(getJson())
+                                // Cromwell can report success before it has recorded the
+                                // outputs, so ask again rather than fail
+                                .then(
+                                    require(
+                                        this::checkAllOutputs,
+                                        "Cromwell reports success but has not recorded all"
+                                            + " workflow outputs yet"))
+                                .then(repeatUntilSuccess(Duration.ofMinutes(5), 5))))))
         .map(this::extractOutput);
   }
 

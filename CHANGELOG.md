@@ -6,6 +6,13 @@ For unreleased changes, see [changes](changes).
 
 -----------------------------------------------------------------------------
 
+## [2.19.2] - 2026-12-21
+
+### Fixed
+
+* Cromwell provision-out retries fetching outputs when Cromwell reports success before it has recorded them, instead of failing the run
+
+
 ## [2.19.1] - 2026-12-15
 
 ### Fixed

@@ -298,3 +298,42 @@ interfaces Víðarr uses intentionally hide the state type behind a wild card
 (`?`) generic to simplify writing plugins, but any changes to this type will
 cause recovery issues.
 
+## Reporting Failures
+
+Running an operation requires an `OperationControlFlow`, which is how the
+outcome of a step is reported: `next` for a successful value, `error` for a
+failure which may succeed after a retry, `permanentError` for a failure which
+cannot be resolved by retrying, and `cancel` for an operation that Víðarr has
+terminated from outside. Exactly one of these must be called for every step
+that runs. 
+The steps themselves are sealed, so they are part of the plugin API rather than
+something a plugin adds, but a plugin supplies a control flow whenever it
+drives an operation itself through `OperationAction.Launcher.launch`.
+
+Two situations make it easy to lose track of the outcome, and
+`OperationControlFlow` provides a method for each.
+
+The first situation is work that resumes on another thread. Steps hand control
+to each other from HTTP completion callbacks and from tasks scheduled on
+Víðarr's executor, and nothing observes the outcome of either. An exception that
+escapes one is invisible: the control flow is never called and the workflow run
+stalls. `guard(Runnable)` runs a block of work and turns any exception that
+escapes it into an operation error, including a stack trace, so that a bug fails
+the workflow run instead of stranding it. Any code that schedules a task or
+creates a future must route that work through `guard(Runnable)`.
+
+The second situation is when describing a failure. Many exceptions,
+`NullPointerException` most notably, carry no message at all; and a failure from
+a `CompletableFuture` arrives wrapped in a `CompletionException` whose own
+message is only the cause's `toString()`. Reporting `getMessage()` on these
+directly records either a null error or the wrapper's boilerplate, and the
+reason for the failure is lost from the workflow run. Use the static
+`OperationControlFlow.describe(Throwable)` method in place of
+`getMessage()` whenever reporting a throwable as an error.
+
+Separately, `repeatUntilSuccess` exists because most failures from an external
+service are transient, but some are not. For permanent failures, retrying
+unnecessarily delays reporting the failure by the whole retry budget. A step
+can report such a failure through `permanentError(String)`, which fails the
+operation immediately instead of retrying it. The default treats the failure
+as retryable.

@@ -13,11 +13,6 @@ import ca.on.oicr.gsi.vidarr.WorkflowEngine;
 import ca.on.oicr.gsi.vidarr.WorkflowEngine.Result;
 import ca.on.oicr.gsi.vidarr.api.ExternalId;
 import ca.on.oicr.gsi.vidarr.api.ProvenanceAnalysisRecord;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.JsonNodeFactory;
-import tools.jackson.databind.node.NullNode;
-import tools.jackson.databind.node.ObjectNode;
 import java.lang.System.Logger.Level;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -39,6 +34,11 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.ObjectNode;
 
 public abstract class BaseProcessor<
         W extends ActiveWorkflow<PO, TX>, PO extends ActiveOperation<TX>, TX>
@@ -54,12 +54,32 @@ public abstract class BaseProcessor<
 
   @Override
   public final void scheduleTask(Runnable task) {
-    executor.execute(task);
+    executor.execute(reportFailures(task));
   }
 
   @Override
   public final void scheduleTask(long delay, TimeUnit units, Runnable task) {
-    executor.schedule(task, delay, units);
+    executor.schedule(reportFailures(task), delay, units);
+  }
+
+  /**
+   * Wrap a task so that a failure is reported rather than discarded
+   *
+   * <p>{@link ScheduledExecutorService} wraps every task in a future that nothing here observes, so
+   * an exception that escapes a task is otherwise lost without a trace. Tasks that belong to an
+   * operation should already have been wrapped in {@link OperationControlFlow#guard(Runnable)} by
+   * the step that scheduled them, which fails that operation; this is the last line of defence for
+   * everything else.
+   */
+  private Runnable reportFailures(Runnable task) {
+    return () -> {
+      try {
+        task.run();
+      } catch (Throwable e) {
+        e.printStackTrace();
+        throw e;
+      }
+    };
   }
 
   private interface PhaseManager<W, R, N, PO> {
@@ -90,6 +110,7 @@ public abstract class BaseProcessor<
     private boolean finished;
     private final PO operation;
     private final TerminalHandler<Output> handler;
+    private boolean reportedAfterFinish;
 
     TerminalOperationControlFlow(PO operation, TerminalHandler<Output> handler) {
       this.operation = operation;
@@ -104,7 +125,27 @@ public abstract class BaseProcessor<
     @Override
     public void error(String error) {
       if (finished) {
-        throw new IllegalStateException("Operation is already complete.");
+        /* This failure happened while wrapping up an operation: serializing the result, or
+         * starting the next phase. The operation has already been resolved, but the
+         * workflow run cannot continue. Mark the operation as failed so the workflow run can
+         * transition to failed.
+         *
+         * The phase's handler is deliberately left out of it. Failing the operation is enough to
+         *  resolve the run on its own, so nothing is lost.
+         *
+         * Report only once, as a ConsumableResource implementation that releases by decrementing
+         * a count would be corrupted by an extra call. */
+        if (reportedAfterFinish) {
+          return;
+        }
+        reportedAfterFinish = true;
+        inTransaction(
+            transaction -> {
+              operation.error(error, transaction);
+              operation.log(Level.ERROR, error);
+              operation.status(OperationStatus.FAILED, transaction);
+            });
+        return;
       }
       finished = true;
       inTransaction(
